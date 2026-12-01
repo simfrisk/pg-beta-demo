@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PG Beta Notes</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --accent:#2563eb; --danger:#dc2626; --ok:#16a34a; --border:#e5e7eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#11151c; --card:#1a202b; --text:#e5e7eb; --muted:#9ca3af; --border:#2c3442; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:760px; margin:0 auto; padding:24px 16px; }
+  h1 { margin:0 0 4px; font-size:24px; }
+  .health { font-size:13px; color:var(--muted); margin-bottom:20px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); margin-right:6px; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--danger); }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }
+  input, textarea { width:100%; font:inherit; color:inherit; background:transparent; border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin-bottom:8px; }
+  textarea { min-height:80px; resize:vertical; }
+  button { font:inherit; border:0; border-radius:8px; padding:7px 14px; cursor:pointer; background:var(--accent); color:#fff; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--border); }
+  button.danger { background:transparent; color:var(--danger); border:1px solid var(--border); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .note h3 { margin:0 0 4px; font-size:16px; word-break:break-word; }
+  .note p { margin:0 0 8px; white-space:pre-wrap; word-break:break-word; }
+  .meta { font-size:12px; color:var(--muted); margin-bottom:8px; }
+  .empty { color:var(--muted); text-align:center; padding:20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PG Beta Notes</h1>
+  <div class="health" id="health"><span class="dot"></span>Checking database...</div>
+
+  <div class="card">
+    <form id="create">
+      <input id="title" placeholder="Title" required maxlength="200">
+      <textarea id="body" placeholder="Write a note"></textarea>
+      <input id="tag" placeholder="Tag (optional, stored in a JSONB column)">
+      <button type="submit">Add note</button>
+    </form>
+  </div>
+
+  <div class="row" style="margin-bottom:14px">
+    <input id="search" placeholder="Search notes (ILIKE)" style="flex:1;margin:0">
+    <span id="count" class="meta" style="margin:0"></span>
+  </div>
+
+  <div id="list"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r.status === 204 ? null : r.json();
+}
+
+async function health() {
+  try {
+    const h = await api('GET', '/health');
+    $('health').innerHTML = '<span class="dot ok"></span>' + esc(h.version.split(' on ')[0]) + ' connected';
+  } catch (e) {
+    $('health').innerHTML = '<span class="dot bad"></span>Database unavailable: ' + esc(e.message);
+  }
+}
+
+async function load() {
+  const q = $('search').value.trim();
+  try {
+    const notes = await api('GET', '/api/notes?limit=100' + (q ? '&q=' + encodeURIComponent(q) : ''));
+    $('count').textContent = notes.length + ' shown';
+    $('list').innerHTML = notes.length ? notes.map(render).join('') : '<div class="empty">No notes yet</div>';
+  } catch (e) {
+    $('list').innerHTML = '<div class="empty">Could not load notes: ' + esc(e.message) + '</div>';
+  }
+}
+
+function render(n) {
+  const tag = n.meta && n.meta.tag ? ' · tag: ' + esc(n.meta.tag) : '';
+  const more = n.body_length > 500 ? ' · ' + n.body_length + ' chars' : '';
+  return '<div class="card note" data-id="' + n.id + '">' +
+    '<h3>' + esc(n.title) + '</h3>' +
+    '<div class="meta">' + new Date(n.created_at).toLocaleString() + tag + more + '</div>' +
+    '<p>' + esc(n.body) + '</p>' +
+    '<div class="row"><button class="ghost" onclick="edit(\'' + n.id + '\')">Edit</button>' +
+    '<button class="danger" onclick="del(\'' + n.id + '\')">Delete</button></div></div>';
+}
+
+async function edit(id) {
+  const n = await api('GET', '/api/notes/' + id);
+  const title = prompt('Title', n.title);
+  if (title === null) return;
+  const body = prompt('Text', n.body);
+  if (body === null) return;
+  await api('PUT', '/api/notes/' + id, { title, body });
+  load();
+}
+
+async function del(id) {
+  if (!confirm('Delete this note?')) return;
+  await api('DELETE', '/api/notes/' + id);
+  load();
+}
+
+$('create').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const tag = $('tag').value.trim();
+  await api('POST', '/api/notes', { title: $('title').value, body: $('body').value, meta: tag ? { tag } : {} });
+  $('create').reset();
+  load();
+});
+
+let t;
+$('search').addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
+
+health(); load();
+setInterval(health, 10000);
+</script>
+</body>
+</html>

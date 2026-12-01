@@ -1,0 +1,17 @@
+{
+  "name": "pg-beta-demo",
+  "version": "1.0.0",
+  "description": "Small notes app on the OSC PostgreSQL beta, used for QA",
+  "main": "server.js",
+  "scripts": {
+    "build": "echo no build step",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}
